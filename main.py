@@ -1,15 +1,26 @@
 """
-main.py - 训练融合 A* 与 DQN 的智能体，在动态环境中学习避障寻路
-支持通过 GUI 配置环境参数和算法超参数
+main.py - 融合 A* 与 DQN 的智能体寻路避障系统
+
+用法:
+  # 使用自定义路线图（加载地图 + 融合避障）
+  python main.py --map maps/simple.json
+  python main.py --map maps/maze.txt --num-dynamic 5
+  python main.py --map maps/custom.txt --start 0 0 --goal 24 24 --diagonal
+
+  # 原有训练模式（不带 --map 时保留原行为）
+  python main.py
 """
 
+import argparse
 import os
 import sys
+import time
 import warnings
+
+import numpy as np
 import torch
 import matplotlib.pyplot as plt
 
-# 屏蔽 pygame 的 pkg_resources 警告
 warnings.filterwarnings("ignore", message="pkg_resources is deprecated as an API")
 
 from environment import GridWorld
@@ -20,9 +31,12 @@ from config import *
 from database import TrainingDatabase
 from config_gui import ConfigWindow
 
-# ====================== 安全创建模型目录 ======================
+
+# ──────────────────────────────────────────────
+# 辅助函数
+# ──────────────────────────────────────────────
+
 def ensure_model_dir(dirname="models"):
-    """安全创建模型目录，若存在同名文件则删除后重建"""
     if os.path.exists(dirname):
         if os.path.isfile(dirname):
             print(f"警告：发现同名文件 '{dirname}'，正在删除并创建目录...")
@@ -31,178 +45,400 @@ def ensure_model_dir(dirname="models"):
     else:
         os.makedirs(dirname, exist_ok=True)
 
-ensure_model_dir("models")
 
-# ====================== 获取用户配置（可选）======================
-use_gui = True   # 设为 False 可跳过 GUI，直接使用 config.py 中的参数
-gui_params = None
+def _load_map_to_env(filepath, start=None, goal=None, num_dynamic=3):
+    """加载自定义路线图，创建 GridWorld 环境（静态障碍物 + 可选动态障碍物）
 
-if use_gui:
-    config_win = ConfigWindow()
-    gui_params = config_win.get_params()
-    if not gui_params:   # 用户取消了配置
-        print("用户取消配置，退出程序。")
-        sys.exit(0)
+    返回: (env, grid, start_pos, goal_pos)
+    """
+    from pathfinder import load_map
 
-    # 将 GUI 参数应用到全局配置（供后续模块使用）
-    GRID_SIZE = gui_params['grid_size']
-    START_POINT = gui_params['start']
-    GOAL_POINT = gui_params['goal']
-    NUM_STATIC_OBS = gui_params['num_static_obs']
-    NUM_DYNAMIC_OBS = gui_params['num_dynamic_obs']
-    DYNAMIC_OBS_MOVE_INTERVAL = gui_params['dyn_move_interval']
-    FPS = gui_params['fps']
-    LEARNING_RATE = gui_params['learning_rate']
-    GAMMA = gui_params['gamma']
-    EPSILON_DECAY = gui_params['epsilon_decay']
-    BATCH_SIZE = gui_params['batch_size']
-    TRAIN_EPISODES = gui_params['train_episodes']   # 训练回合数
+    grid, map_start, map_goal, extra = load_map(filepath)
+    rows, cols = grid.shape
 
-    # 重新计算状态维度（因为网格大小可能改变）
-    STATE_DIM = GRID_SIZE * GRID_SIZE
+    start_pos = tuple(start) if start else map_start
+    goal_pos = tuple(goal) if goal else map_goal
 
-    # 更新 config 模块中的相关变量（供其他模块使用，例如 fusion_controller 中的 ASTAR_ALLOW_DIAGONAL 等）
-    # 注意：由于已经 from config import *，直接修改全局变量即可生效（但模块内再次导入不会变，所以最好在本次运行中不再依赖 config 中的变量）
-    # 简单处理：后续环境创建直接使用这些变量，不依赖 config 模块内值
+    # 校验
+    if not (0 <= start_pos[0] < rows and 0 <= start_pos[1] < cols):
+        raise ValueError(f"起点 {start_pos} 超出地图范围 ({rows}x{cols})")
+    if not (0 <= goal_pos[0] < rows and 0 <= goal_pos[1] < cols):
+        raise ValueError(f"终点 {goal_pos} 超出地图范围 ({rows}x{cols})")
+    if grid[start_pos] == 1:
+        raise ValueError(f"起点 {start_pos} 在障碍物上！")
+    if grid[goal_pos] == 1:
+        raise ValueError(f"终点 {goal_pos} 在障碍物上！")
 
-# ====================== 初始化环境 ======================
-# 创建环境并应用 GUI 参数（如果存在）
-env = GridWorld(width=GRID_SIZE, height=GRID_SIZE)
-if gui_params:
-    env.reconfigure(gui_params)
+    # 手动创建 GridWorld（绕过 __init__ 中的 reset，避免使用 config 默认坐标）
+    env = object.__new__(GridWorld)
+    env.width = cols
+    env.height = rows
+    env.start = start_pos
+    env.goal = goal_pos
+    env.static_obstacles = set()
+    env.dynamic_obstacles = []
+    env.num_static_obs = NUM_STATIC_OBS
+    env.num_dynamic_obs = num_dynamic
+    env.dyn_move_interval = DYNAMIC_OBS_MOVE_INTERVAL
+    env.dyn_move_counter = 0
+    env.agent_pos = list(start_pos)
+    env.steps = 0
+    env.done = False
 
-# ====================== 初始化智能体、控制器、可视化 ======================
-agent = DQNAgent(STATE_DIM, ACTION_DIM)
-controller = FusionController(env, agent)
+    # 用自定义地图填充静态障碍物
+    obs_coords = np.argwhere(grid == 1)
+    for r, c in obs_coords:
+        env.static_obstacles.add((int(r), int(c)))
+    env.num_static_obs = len(env.static_obstacles)
 
-# 创建可视化窗口，传入网格大小以便自适应
-viz = Visualizer(grid_size=GRID_SIZE) if RENDER_TRAIN else None
+    # 生成动态障碍物（避开静态障碍物、起点、终点）
+    if num_dynamic > 0:
+        _generate_dynamic_manual(env)
+    env.num_dynamic_obs = len(env.dynamic_obstacles)
 
-# ====================== 数据库初始化 ======================
-db = None
-run_id = None
-if USE_DATABASE:
-    db = TrainingDatabase(DATABASE_PATH)
-    # 收集超参数快照
-    hyperparams_dict = {
-        'LEARNING_RATE': LEARNING_RATE,
-        'GAMMA': GAMMA,
-        'EPSILON_START': EPSILON_START,
-        'EPSILON_END': EPSILON_END,
-        'EPSILON_DECAY': EPSILON_DECAY,
-        'BATCH_SIZE': BATCH_SIZE,
-    }
-    config_snapshot = {
-        'GRID_SIZE': GRID_SIZE,
-        'NUM_DYNAMIC_OBS': NUM_DYNAMIC_OBS,
-        'NUM_STATIC_OBS': NUM_STATIC_OBS,
-        'MAX_STEPS_PER_EPISODE': MAX_STEPS_PER_EPISODE,
-        'DYNAMIC_OBS_MOVE_INTERVAL': DYNAMIC_OBS_MOVE_INTERVAL,
-        'FPS': FPS,
-        **hyperparams_dict
-    }
-    run_id = db.start_run(total_episodes=TRAIN_EPISODES, config_snapshot=config_snapshot)
-    db.save_hyperparams(run_id, hyperparams_dict)
-    print(f"数据库记录已启动，run_id = {run_id}")
+    print(f"[OK] 加载地图: {filepath}  ({rows}x{cols})")
+    print(f"     起点: {start_pos}  终点: {goal_pos}  静态障碍物: {len(env.static_obstacles)}  动态障碍物: {num_dynamic}")
+    return env, grid, start_pos, goal_pos
 
-# ====================== 记录数据 ======================
-episode_rewards = []
-episode_steps = []
 
-# ====================== 训练主循环 ======================
-print("开始训练...")
-for ep in range(TRAIN_EPISODES):
+def _generate_dynamic_manual(env):
+    """在自定义地图上生成动态障碍物（避开静态障碍物、起点、终点）"""
+    import random
+    env.dynamic_obstacles.clear()
+    count = 0
+    max_attempts = env.num_dynamic_obs * 100
+    attempts = 0
+    while count < env.num_dynamic_obs and attempts < max_attempts:
+        x = random.randint(0, env.width - 1)
+        y = random.randint(0, env.height - 1)
+        if not env.is_obstacle(x, y, ignore_dynamic=True) and (x, y) != env.start and (x, y) != env.goal:
+            vx = random.choice([-1, 1])
+            vy = random.choice([-1, 1])
+            env.dynamic_obstacles.append([x, y, vx, vy])
+            count += 1
+        attempts += 1
+    env.num_dynamic_obs = len(env.dynamic_obstacles)
+
+
+def load_model(agent, model_path):
+    """加载预训练模型"""
+    if not os.path.exists(model_path):
+        print(f"[FAIL] 模型文件不存在: {model_path}")
+        return False
+    try:
+        checkpoint = torch.load(model_path, map_location='cpu')
+        if isinstance(checkpoint, dict) and 'policy_net' in checkpoint:
+            agent.policy_net.load_state_dict(checkpoint['policy_net'])
+        else:
+            agent.policy_net.load_state_dict(checkpoint)
+        agent.policy_net.eval()
+        print(f"[OK] 模型加载成功: {model_path}")
+        return True
+    except Exception as e:
+        print(f"[FAIL] 加载模型失败: {e}")
+        return False
+
+
+# ──────────────────────────────────────────────
+# 评估模式：在自定义地图上用融合控制器运行
+# ──────────────────────────────────────────────
+
+def run_evaluation(env, agent, viz=None, fps=FPS, max_steps=500):
+    """在给定环境上运行融合控制器（A* + DQN）评估"""
+    controller = FusionController(env, agent)
     state = env.reset()
     total_reward = 0.0
     step_count = 0
     done = False
+    reached_goal = False
 
-    while not done:
-        action = controller.get_action(state, eval_mode=False)
+    print("\n开始融合避障...")
+    while not done and step_count < max_steps:
+        action = controller.get_action(state, eval_mode=True)
         next_state, reward, done = env.step(action)
-
-        agent.memory.push(state, action, reward, next_state, done)
-        agent.train_step()
-        agent.update_epsilon()
-
         state = next_state
         total_reward += reward
         step_count += 1
 
-        # 可视化
-        if viz is not None:
+        if tuple(env.agent_pos) == env.goal:
+            reached_goal = True
+            done = True
+
+        if viz:
             viz.draw(
                 env=env,
                 path=controller.last_astar_path,
                 agent_pos=env.agent_pos,
                 start=env.start,
                 goal=env.goal,
-                reached_goal=done,
-                extra_info=f"Ep:{ep} Step:{step_count} Rwd:{total_reward:.1f} Eps:{agent.epsilon:.2f}",
-                fps=FPS
+                reached_goal=reached_goal,
+                extra_info=f"Step:{step_count} Rwd:{total_reward:.1f}",
+                fps=fps if not reached_goal else 5,  # 到达后慢放
             )
             ev = viz.handle_events()
             if ev is False:
                 viz.close()
-                if db:
-                    db.close()
                 sys.exit(0)
-            elif ev == 'reset':
-                break
 
-    # Episode 结束，记录数据
-    episode_rewards.append(total_reward)
-    episode_steps.append(step_count)
-    print(f"Episode {ep:3d} | Reward: {total_reward:7.2f} | Steps: {step_count:3d} | Epsilon: {agent.epsilon:.3f}")
+    if reached_goal:
+        print(f"[OK] 到达目标！步数: {step_count}, 奖励: {total_reward:.2f}")
+    else:
+        print(f"[FAIL] 未到达目标（步数: {step_count}, 奖励: {total_reward:.2f}）")
 
-    # 保存到数据库
+    if viz and reached_goal:
+        time.sleep(2)
+    return reached_goal, step_count, total_reward
+
+
+# ──────────────────────────────────────────────
+# 训练模式（原有逻辑）
+# ──────────────────────────────────────────────
+
+def run_training(env, agent, viz=None):
+    """训练循环"""
+    controller = FusionController(env, agent)
+
+    db = None
+    run_id = None
+    if USE_DATABASE:
+        db = TrainingDatabase(DATABASE_PATH)
+        hyperparams_dict = {
+            'LEARNING_RATE': LEARNING_RATE,
+            'GAMMA': GAMMA,
+            'EPSILON_START': EPSILON_START,
+            'EPSILON_END': EPSILON_END,
+            'EPSILON_DECAY': EPSILON_DECAY,
+            'BATCH_SIZE': BATCH_SIZE,
+        }
+        config_snapshot = {
+            'GRID_SIZE': GRID_SIZE,
+            'NUM_DYNAMIC_OBS': NUM_DYNAMIC_OBS,
+            'NUM_STATIC_OBS': NUM_STATIC_OBS,
+            'MAX_STEPS_PER_EPISODE': MAX_STEPS_PER_EPISODE,
+            'DYNAMIC_OBS_MOVE_INTERVAL': DYNAMIC_OBS_MOVE_INTERVAL,
+            'FPS': FPS,
+            **hyperparams_dict
+        }
+        run_id = db.start_run(total_episodes=TRAIN_EPISODES, config_snapshot=config_snapshot)
+        db.save_hyperparams(run_id, hyperparams_dict)
+        print(f"数据库记录已启动，run_id = {run_id}")
+
+    episode_rewards = []
+    episode_steps = []
+
+    print("开始训练...")
+    for ep in range(TRAIN_EPISODES):
+        state = env.reset()
+        total_reward = 0.0
+        step_count = 0
+        done = False
+
+        while not done:
+            action = controller.get_action(state, eval_mode=False)
+            next_state, reward, done = env.step(action)
+
+            agent.memory.push(state, action, reward, next_state, done)
+            agent.train_step()
+            agent.update_epsilon()
+
+            state = next_state
+            total_reward += reward
+            step_count += 1
+
+            if viz is not None:
+                viz.draw(
+                    env=env,
+                    path=controller.last_astar_path,
+                    agent_pos=env.agent_pos,
+                    start=env.start,
+                    goal=env.goal,
+                    reached_goal=done,
+                    extra_info=f"Ep:{ep} Step:{step_count} Rwd:{total_reward:.1f} Eps:{agent.epsilon:.2f}",
+                    fps=FPS
+                )
+                ev = viz.handle_events()
+                if ev is False:
+                    viz.close()
+                    if db:
+                        db.close()
+                    sys.exit(0)
+                elif ev == 'reset':
+                    break
+
+        episode_rewards.append(total_reward)
+        episode_steps.append(step_count)
+        print(f"Episode {ep:3d} | Reward: {total_reward:7.2f} | Steps: {step_count:3d} | Epsilon: {agent.epsilon:.3f}")
+
+        if USE_DATABASE and db and run_id:
+            db.save_episode(run_id, ep, total_reward, step_count, agent.epsilon)
+
+        if ep % SAVE_MODEL_FREQ == 0 and ep > 0:
+            torch.save(agent.policy_net.state_dict(), f"models/dqn_ep{ep}.pth")
+            print(f"  模型已保存至 models/dqn_ep{ep}.pth")
+
+    final_model_path = "models/dqn_final.pth"
+    torch.save(agent.policy_net.state_dict(), final_model_path)
+    print("训练完成，最终模型保存至", final_model_path)
+
     if USE_DATABASE and db and run_id:
-        db.save_episode(run_id, ep, total_reward, step_count, agent.epsilon)
+        db.end_run(run_id, model_final_path=final_model_path)
+        db.close()
+        print("训练数据已保存到数据库")
 
-    # 定期保存模型
-    if ep % SAVE_MODEL_FREQ == 0 and ep > 0:
-        torch.save(agent.policy_net.state_dict(), f"models/dqn_ep{ep}.pth")
-        print(f"  模型已保存至 models/dqn_ep{ep}.pth")
+    # 绘制训练曲线
+    if episode_rewards:
+        plt.figure(figsize=(12, 5))
+        plt.subplot(1, 2, 1)
+        plt.plot(episode_rewards, color='blue')
+        plt.xlabel("Episode")
+        plt.ylabel("Total Reward")
+        plt.title("Training Reward Curve")
+        plt.grid(True)
 
-# ====================== 保存最终模型 ======================
-final_model_path = "models/dqn_final.pth"
-torch.save(agent.policy_net.state_dict(), final_model_path)
-print("训练完成，最终模型保存至", final_model_path)
+        plt.subplot(1, 2, 2)
+        plt.plot(episode_steps, color='green')
+        plt.xlabel("Episode")
+        plt.ylabel("Steps per Episode")
+        plt.title("Episode Length")
+        plt.grid(True)
 
-# 更新数据库中的结束时间和模型路径
-if USE_DATABASE and db and run_id:
-    db.end_run(run_id, model_final_path=final_model_path)
-    db.close()
-    print("训练数据已保存到数据库")
+        plt.tight_layout()
+        plt.savefig("training_curve.png", dpi=150)
+        print("训练曲线已保存为 training_curve.png")
+        if RENDER_TRAIN:
+            plt.show()
+    else:
+        print("无训练数据，跳过绘图")
 
-# ====================== 绘制训练曲线 ======================
-if episode_rewards:
-    plt.figure(figsize=(12, 5))
 
-    plt.subplot(1, 2, 1)
-    plt.plot(episode_rewards, color='blue')
-    plt.xlabel("Episode")
-    plt.ylabel("Total Reward")
-    plt.title("Training Reward Curve")
-    plt.grid(True)
+# ──────────────────────────────────────────────
+# 主入口
+# ──────────────────────────────────────────────
 
-    plt.subplot(1, 2, 2)
-    plt.plot(episode_steps, color='green')
-    plt.xlabel("Episode")
-    plt.ylabel("Steps per Episode")
-    plt.title("Episode Length")
-    plt.grid(True)
+def main():
+    parser = argparse.ArgumentParser(
+        description='融合 A* 与 DQN 的智能体寻路避障系统',
+        formatter_class=argparse.RawTextHelpFormatter,
+    )
+    parser.add_argument('--map', '-m', type=str, default=None,
+                        help='自定义路线图文件路径 (.txt / .json)')
+    parser.add_argument('--start', type=int, nargs=2, default=None,
+                        metavar=('ROW', 'COL'),
+                        help='起点坐标 行 列 (覆盖地图中的起点)')
+    parser.add_argument('--goal', type=int, nargs=2, default=None,
+                        metavar=('ROW', 'COL'),
+                        help='终点坐标 行 列 (覆盖地图中的终点)')
+    parser.add_argument('--num-dynamic', type=int, default=3,
+                        help='动态障碍物数量（默认 3）')
+    parser.add_argument('--diagonal', action='store_true',
+                        help='允许 A* 对角线移动')
+    parser.add_argument('--model', type=str, default='models/dqn_final.pth',
+                        help='预训练 DQN 模型路径')
+    parser.add_argument('--eval', action='store_true',
+                        help='评估模式：加载预训练模型运行，不训练')
+    parser.add_argument('--no-render', action='store_true',
+                        help='不显示可视化窗口')
+    parser.add_argument('--gui', action='store_true',
+                        help='使用 GUI 配置（仅在不指定 --map 时有效）')
 
-    plt.tight_layout()
-    plt.savefig("training_curve.png", dpi=150)
-    print("训练曲线已保存为 training_curve.png")
-    if RENDER_TRAIN:
-        plt.show()
-else:
-    print("无训练数据，跳过绘图")
+    args = parser.parse_args()
 
-# ====================== 清理 ======================
-if viz is not None:
-    import time
-    time.sleep(2)
-    viz.close()
+    # ── 模式1: 使用自定义路线图 ──
+    if args.map:
+        ensure_model_dir("models")
+
+        # 加载自定义地图到环境
+        env, grid, start_pos, goal_pos = _load_map_to_env(
+            args.map, args.start, args.goal, args.num_dynamic
+        )
+
+        # 更新状态维度
+        state_dim = env.width * env.height
+        action_dim = 4
+
+        # 创建 DQN 智能体
+        agent = DQNAgent(state_dim, action_dim)
+        model_loaded = load_model(agent, args.model)
+
+        # 如果没训练模型或非评估模式，先少量训练微调
+        if not args.eval and not model_loaded:
+            print("[INFO] 未找到预训练模型，执行快速训练...")
+            # 用当前环境快速训练几轮
+            TRAIN_EPISODES_LOCAL = 20
+            controller = FusionController(env, agent)
+            for ep in range(TRAIN_EPISODES_LOCAL):
+                state = env.reset()
+                total_reward = 0.0
+                done = False
+                while not done:
+                    action = controller.get_action(state, eval_mode=False)
+                    next_state, reward, done = env.step(action)
+                    agent.memory.push(state, action, reward, next_state, done)
+                    agent.train_step()
+                    agent.update_epsilon()
+                    state = next_state
+                    total_reward += reward
+                print(f"  快速训练 Ep {ep+1:2d}/{TRAIN_EPISODES_LOCAL} | Reward: {total_reward:.1f}")
+
+        # 渲染
+        viz = None
+        if not args.no_render:
+            viz = Visualizer(grid_size=max(env.width, env.height))
+
+        # 运行融合避障评估
+        run_evaluation(env, agent, viz=viz)
+
+        if viz:
+            viz.close()
+        return
+
+    # ── 模式2: 原有训练模式（带可选的 GUI 配置）────
+    ensure_model_dir("models")
+
+    global GRID_SIZE, START_POINT, GOAL_POINT, NUM_STATIC_OBS, NUM_DYNAMIC_OBS
+    global DYNAMIC_OBS_MOVE_INTERVAL, FPS, LEARNING_RATE, GAMMA, EPSILON_DECAY
+    global BATCH_SIZE, TRAIN_EPISODES, STATE_DIM, use_gui
+
+    use_gui = args.gui
+    gui_params = None
+
+    if use_gui:
+        config_win = ConfigWindow()
+        gui_params = config_win.get_params()
+        if not gui_params:
+            print("用户取消配置，退出程序。")
+            sys.exit(0)
+        GRID_SIZE = gui_params['grid_size']
+        START_POINT = gui_params['start']
+        GOAL_POINT = gui_params['goal']
+        NUM_STATIC_OBS = gui_params['num_static_obs']
+        NUM_DYNAMIC_OBS = gui_params['num_dynamic_obs']
+        DYNAMIC_OBS_MOVE_INTERVAL = gui_params['dyn_move_interval']
+        FPS = gui_params['fps']
+        LEARNING_RATE = gui_params['learning_rate']
+        GAMMA = gui_params['gamma']
+        EPSILON_DECAY = gui_params['epsilon_decay']
+        BATCH_SIZE = gui_params['batch_size']
+        TRAIN_EPISODES = gui_params['train_episodes']
+        STATE_DIM = GRID_SIZE * GRID_SIZE
+
+    env = GridWorld(width=GRID_SIZE, height=GRID_SIZE)
+    if gui_params:
+        env.reconfigure(gui_params)
+
+    agent = DQNAgent(STATE_DIM, ACTION_DIM)
+
+    if args.eval:
+        load_model(agent, args.model)
+
+    viz = Visualizer(grid_size=GRID_SIZE) if (RENDER_TRAIN and not args.no_render) else None
+
+    run_training(env, agent, viz=viz)
+
+    if viz is not None:
+        time.sleep(2)
+        viz.close()
+
+
+if __name__ == '__main__':
+    main()
