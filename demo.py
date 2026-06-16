@@ -63,7 +63,6 @@ def demo():
             running = False
             break
         elif ev == 'reset':
-            env.reset()
             state = env.reset()
             done = False
             total_reward = 0.0

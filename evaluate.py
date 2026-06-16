@@ -190,6 +190,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", type=str, default="models/dqn_final.pth", help="模型文件路径")
     parser.add_argument("--episodes", type=int, default=100, help="测试回合数")
     parser.add_argument("--render", action="store_true", help="是否显示可视化窗口")
+    parser.add_argument("--no-render", action="store_true", help="不显示可视化窗口（兼容别名）")
     parser.add_argument("--seed", type=int, default=None, help="随机种子")
     parser.add_argument("--save_csv", action="store_true", help="是否保存详细结果到 CSV")
     args = parser.parse_args()

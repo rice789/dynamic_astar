@@ -20,6 +20,7 @@ else:
 
 DATA_FILES = [
     ("models", "models"),           # 模型文件夹
+    ("maps", "maps"),               # 地图文件
     ("training_data.db", "."),      # 数据库文件
 ]
 
@@ -34,7 +35,7 @@ HIDDEN_IMPORTS = [
 # PyInstaller 选项
 OPTIONS = [
     "--onedir",                     # 打包成文件夹（推荐，启动快）
-    "--windowed",                   # 不显示控制台窗口（GUI 程序）
+    "--console",                    # 显示控制台窗口（debug/输出可见）
     "--name", "DynamicAstar",     # 输出 exe 的名称
     #"--icon", "icon.ico",                 # 可设置图标路径，如 "icon.ico"
 ]

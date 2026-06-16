@@ -16,6 +16,11 @@ class TrainingDatabase:
 
     def _init_tables(self):
         """创建数据库表（如果不存在）"""
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
         self.conn = sqlite3.connect(self.db_path)
         self.cursor = self.conn.cursor()
 
