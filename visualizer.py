@@ -163,6 +163,5 @@ class Visualizer:
         return True
 
     def close(self):
-        """关闭 pygame 窗口并退出"""
+        """关闭 pygame 窗口"""
         pygame.quit()
-        sys.exit()

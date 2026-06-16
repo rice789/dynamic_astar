@@ -334,7 +334,11 @@ def run_training(env, agent, viz=None, live_curve=True):
         print("训练曲线已保存为 training_curve.png")
         if RENDER_TRAIN and not live_curve:
             fig2.show()
-        plt.close(fig) if live_curve else None
+        if live_curve:
+            try:
+                plt.close(fig)
+            except NameError:
+                pass
     else:
         print("无训练数据，跳过绘图")
 
@@ -414,6 +418,7 @@ def main():
             for ep in range(TRAIN_EPISODES_LOCAL):
                 state = env.reset()
                 total_reward = 0.0
+                step_count = 0
                 done = False
                 while not done:
                     action = controller.get_action(state, eval_mode=False)
@@ -423,10 +428,11 @@ def main():
                     agent.update_epsilon()
                     state = next_state
                     total_reward += reward
+                    step_count += 1
 
                 if live_curve:
                     q_rewards.append(total_reward)
-                    q_steps.append(step_count if 'step_count' in dir() else 0)
+                    q_steps.append(step_count)
                     lr.set_data(range(len(q_rewards)), q_rewards)
                     ls.set_data(range(len(q_steps)), q_steps)
                     ax_r.relim(); ax_r.autoscale_view()

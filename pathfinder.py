@@ -26,6 +26,7 @@ import sys
 import time
 
 import numpy as np
+import torch
 
 from astar_planner import a_star_path
 from environment import GridWorld
@@ -372,7 +373,7 @@ def pathfinder_dqn(grid, start, goal, model_path, render=True, verbose=False):
     # 加载模型
     try:
         agent = DQNAgent(state_dim, 4)
-        checkpoint = torch_load(model_path, map_location='cpu')
+        checkpoint = torch.load(model_path, map_location='cpu')
         if isinstance(checkpoint, dict) and 'policy_net' in checkpoint:
             agent.policy_net.load_state_dict(checkpoint['policy_net'])
         else:
@@ -428,8 +429,7 @@ def pathfinder_dqn(grid, start, goal, model_path, render=True, verbose=False):
     return None
 
 
-# 在 pathfinder_dqn 中使用
-import torch
+# 在 pathfinder_dqn 中使用 torch（已导入）
 
 
 # ──────────────────────────────────────────────
