@@ -23,7 +23,7 @@ def demo():
     # 加载训练好的模型
     model_path = "models/dqn_final.pth"
     try:
-        agent.policy_net.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
+        agent.policy_net.load_state_dict(torch.load(model_path, map_location=torch.device('cpu'), weights_only=True))
         agent.policy_net.eval()
         print(f"成功加载模型: {model_path}")
     except FileNotFoundError:

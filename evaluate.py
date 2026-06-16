@@ -22,7 +22,7 @@ def set_seed(seed):
 
 def get_state_dim_from_model(model_path):
     """从保存的模型权重中提取状态维度（state_dim）"""
-    checkpoint = torch.load(model_path, map_location=torch.device('cpu'))
+    checkpoint = torch.load(model_path, map_location=torch.device('cpu'), weights_only=True)
     # 尝试查找第一个线性层的输入维度
     for key in checkpoint.keys():
         if 'feature_layer.0.weight' in key:
@@ -68,7 +68,7 @@ def evaluate(model_path="models/dqn_final.pth", num_episodes=100, render=False, 
     # 创建智能体并加载模型
     agent = DQNAgent(state_dim, ACTION_DIM)
     try:
-        agent.policy_net.load_state_dict(torch.load(model_path, map_location=torch.device('cpu')))
+        agent.policy_net.load_state_dict(torch.load(model_path, map_location=torch.device('cpu'), weights_only=True))
         agent.policy_net.eval()
         print(f"成功加载模型: {model_path}")
     except FileNotFoundError:

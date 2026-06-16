@@ -29,7 +29,7 @@ def load_model(agent, path, device='cpu'):
     """加载模型权重到 policy_net，并同步 target_net"""
     if not os.path.exists(path):
         raise FileNotFoundError(f"模型文件不存在: {path}")
-    agent.policy_net.load_state_dict(torch.load(path, map_location=device))
+    agent.policy_net.load_state_dict(torch.load(path, map_location=device, weights_only=True))
     agent.target_net.load_state_dict(agent.policy_net.state_dict())
     agent.policy_net.eval()
     agent.target_net.eval()

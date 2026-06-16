@@ -373,7 +373,7 @@ def pathfinder_dqn(grid, start, goal, model_path, render=True, verbose=False):
     # 加载模型
     try:
         agent = DQNAgent(state_dim, 4)
-        checkpoint = torch.load(model_path, map_location='cpu')
+        checkpoint = torch.load(model_path, map_location='cpu', weights_only=True)
         if isinstance(checkpoint, dict) and 'policy_net' in checkpoint:
             agent.policy_net.load_state_dict(checkpoint['policy_net'])
         else:

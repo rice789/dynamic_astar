@@ -126,7 +126,7 @@ def load_model(agent, model_path):
         print(f"[FAIL] 模型文件不存在: {model_path}")
         return False
     try:
-        checkpoint = torch.load(model_path, map_location='cpu')
+        checkpoint = torch.load(model_path, map_location='cpu', weights_only=True)
         if isinstance(checkpoint, dict) and 'policy_net' in checkpoint:
             agent.policy_net.load_state_dict(checkpoint['policy_net'])
         else:

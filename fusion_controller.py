@@ -4,7 +4,6 @@ fusion_controller.py - 算法融合控制器
 """
 
 from astar_planner import a_star_path
-from config import ASTAR_ALLOW_DIAGONAL
 
 
 class FusionController:
