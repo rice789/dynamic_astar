@@ -132,11 +132,59 @@ def load_map_json(filepath):
     return grid, start, goal, extra
 
 
+def load_map_image(filepath):
+    """加载图片格式地图，返回 (grid, start, goal, extra)
+
+    颜色规则（每像素 = 每网格一格）:
+      白色 / 浅色  = 空地 (0)
+      黑色 / 深色  = 障碍物 (1)
+      绿色 (0,255,0)    = 起点 (2)
+      红色 (255,0,0)    = 终点 (3)
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        raise ImportError("请安装 Pillow: pip install Pillow")
+
+    img = Image.open(filepath).convert('RGB')
+    w, h = img.size
+    pixels = img.load()
+
+    grid = np.zeros((h, w), dtype=np.int32)
+    start = None
+    goal = None
+
+    for y in range(h):
+        for x in range(w):
+            r, g, b = pixels[x, y]
+            # 绿色 → 起点
+            if g > 200 and r < 50 and b < 50:
+                grid[y, x] = 2
+                start = (y, x)
+            # 红色 → 终点
+            elif r > 200 and g < 50 and b < 50:
+                grid[y, x] = 3
+                goal = (y, x)
+            # 黑色 / 深色 → 障碍物
+            elif r < 80 and g < 80 and b < 80:
+                grid[y, x] = 1
+            else:
+                grid[y, x] = 0
+
+    if start is None or goal is None:
+        raise ValueError("图片中必须包含绿色起点和红色终点")
+
+    return grid, start, goal, {'source': filepath, 'width': w, 'height': h}
+
+
 def load_map(filepath):
     """自动识别格式加载地图，返回 (grid, start, goal, extra)"""
     ext = os.path.splitext(filepath)[1].lower()
     if ext == '.json':
         grid, start, goal, extra = load_map_json(filepath)
+        return grid, start, goal, extra
+    elif ext in ('.png', '.jpg', '.jpeg', '.bmp', '.gif'):
+        grid, start, goal, extra = load_map_image(filepath)
         return grid, start, goal, extra
     else:
         grid, start, goal = load_map_txt(filepath)

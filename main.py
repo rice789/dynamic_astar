@@ -360,11 +360,10 @@ def main():
         agent = DQNAgent(state_dim, action_dim)
         model_loaded = load_model(agent, args.model)
 
-        # 如果没训练模型或非评估模式，先少量训练微调
-        if not args.eval and not model_loaded:
-            print("[INFO] 未找到预训练模型，执行快速训练...")
-            # 用当前环境快速训练几轮
-            TRAIN_EPISODES_LOCAL = 20
+        # 模型加载失败 → 快速训练适配
+        if not model_loaded:
+            print("[INFO] 无可用模型（尺寸不匹配或文件缺失），执行快速训练适配...")
+            TRAIN_EPISODES_LOCAL = 50
             controller = FusionController(env, agent)
             for ep in range(TRAIN_EPISODES_LOCAL):
                 state = env.reset()
@@ -378,7 +377,14 @@ def main():
                     agent.update_epsilon()
                     state = next_state
                     total_reward += reward
-                print(f"  快速训练 Ep {ep+1:2d}/{TRAIN_EPISODES_LOCAL} | Reward: {total_reward:.1f}")
+                if (ep + 1) % 10 == 0:
+                    print(f"  快速训练 Ep {ep+1:3d}/{TRAIN_EPISODES_LOCAL} | Reward: {total_reward:.1f} | Eps: {agent.epsilon:.2f}")
+            # 保存适配后的模型
+            adapt_path = f"models/dqn_{grid.shape[0]}x{grid.shape[1]}.pth"
+            torch.save(agent.policy_net.state_dict(), adapt_path)
+            print(f"[OK] 适配模型已保存: {adapt_path}")
+            # 重新加载到 eval 模式
+            agent.policy_net.eval()
 
         # 渲染
         viz = None
