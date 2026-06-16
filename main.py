@@ -194,8 +194,8 @@ def run_evaluation(env, agent, viz=None, fps=FPS, max_steps=500):
 # 训练模式（原有逻辑）
 # ──────────────────────────────────────────────
 
-def run_training(env, agent, viz=None):
-    """训练循环"""
+def run_training(env, agent, viz=None, live_curve=True):
+    """训练循环，支持实时曲线"""
     controller = FusionController(env, agent)
 
     db = None
@@ -225,6 +225,25 @@ def run_training(env, agent, viz=None):
 
     episode_rewards = []
     episode_steps = []
+
+    # 实时曲线初始化
+    if live_curve:
+        plt.ion()
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
+        fig.suptitle('Training Progress (Live)', fontsize=14)
+        line1, = ax1.plot([], [], 'b-', linewidth=1.5)
+        ax1.set_xlabel('Episode')
+        ax1.set_ylabel('Total Reward')
+        ax1.set_title('Reward Curve')
+        ax1.grid(True, alpha=0.3)
+        ax2.set_xlabel('Episode')
+        ax2.set_ylabel('Steps')
+        ax2.set_title('Episode Length')
+        line2, = ax2.plot([], [], 'g-', linewidth=1.5)
+        ax2.grid(True, alpha=0.3)
+        fig.tight_layout()
+        fig.show()
+        fig.canvas.draw()
 
     print("开始训练...")
     for ep in range(TRAIN_EPISODES):
@@ -269,6 +288,17 @@ def run_training(env, agent, viz=None):
         episode_steps.append(step_count)
         print(f"Episode {ep:3d} | Reward: {total_reward:7.2f} | Steps: {step_count:3d} | Epsilon: {agent.epsilon:.3f}")
 
+        # 更新实时曲线
+        if live_curve:
+            line1.set_data(range(len(episode_rewards)), episode_rewards)
+            line2.set_data(range(len(episode_steps)), episode_steps)
+            ax1.relim()
+            ax1.autoscale_view()
+            ax2.relim()
+            ax2.autoscale_view()
+            fig.canvas.draw()
+            fig.canvas.flush_events()
+
         if USE_DATABASE and db and run_id:
             db.save_episode(run_id, ep, total_reward, step_count, agent.epsilon)
 
@@ -285,28 +315,26 @@ def run_training(env, agent, viz=None):
         db.close()
         print("训练数据已保存到数据库")
 
-    # 绘制训练曲线
+    # 保存最终曲线图
     if episode_rewards:
-        plt.figure(figsize=(12, 5))
-        plt.subplot(1, 2, 1)
-        plt.plot(episode_rewards, color='blue')
-        plt.xlabel("Episode")
-        plt.ylabel("Total Reward")
-        plt.title("Training Reward Curve")
-        plt.grid(True)
-
-        plt.subplot(1, 2, 2)
-        plt.plot(episode_steps, color='green')
-        plt.xlabel("Episode")
-        plt.ylabel("Steps per Episode")
-        plt.title("Episode Length")
-        plt.grid(True)
-
-        plt.tight_layout()
-        plt.savefig("training_curve.png", dpi=150)
+        plt.ioff()
+        fig2, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+        ax1.plot(episode_rewards, color='blue')
+        ax1.set_xlabel("Episode")
+        ax1.set_ylabel("Total Reward")
+        ax1.set_title("Training Reward Curve")
+        ax1.grid(True)
+        ax2.plot(episode_steps, color='green')
+        ax2.set_xlabel("Episode")
+        ax2.set_ylabel("Steps per Episode")
+        ax2.set_title("Episode Length")
+        ax2.grid(True)
+        fig2.tight_layout()
+        fig2.savefig("training_curve.png", dpi=150)
         print("训练曲线已保存为 training_curve.png")
-        if RENDER_TRAIN:
-            plt.show()
+        if RENDER_TRAIN and not live_curve:
+            fig2.show()
+        plt.close(fig) if live_curve else None
     else:
         print("无训练数据，跳过绘图")
 
@@ -365,6 +393,24 @@ def main():
             print("[INFO] 无可用模型（尺寸不匹配或文件缺失），执行快速训练适配...")
             TRAIN_EPISODES_LOCAL = 50
             controller = FusionController(env, agent)
+
+            # 实时训练曲线
+            live_curve = not args.no_render
+            if live_curve:
+                plt.ion()
+                fig_q, (ax_r, ax_s) = plt.subplots(1, 2, figsize=(10, 4))
+                fig_q.suptitle(f'Quick Training ({grid.shape[0]}x{grid.shape[1]})', fontsize=13)
+                lr, = ax_r.plot([], [], 'b-')
+                ax_r.set_xlabel('Episode'); ax_r.set_ylabel('Reward')
+                ax_r.grid(True, alpha=0.3)
+                ls, = ax_s.plot([], [], 'g-')
+                ax_s.set_xlabel('Episode'); ax_s.set_ylabel('Steps')
+                ax_s.grid(True, alpha=0.3)
+                fig_q.tight_layout()
+                fig_q.show()
+                fig_q.canvas.draw()
+                q_rewards, q_steps = [], []
+
             for ep in range(TRAIN_EPISODES_LOCAL):
                 state = env.reset()
                 total_reward = 0.0
@@ -377,6 +423,17 @@ def main():
                     agent.update_epsilon()
                     state = next_state
                     total_reward += reward
+
+                if live_curve:
+                    q_rewards.append(total_reward)
+                    q_steps.append(step_count if 'step_count' in dir() else 0)
+                    lr.set_data(range(len(q_rewards)), q_rewards)
+                    ls.set_data(range(len(q_steps)), q_steps)
+                    ax_r.relim(); ax_r.autoscale_view()
+                    ax_s.relim(); ax_s.autoscale_view()
+                    fig_q.canvas.draw()
+                    fig_q.canvas.flush_events()
+
                 if (ep + 1) % 10 == 0:
                     print(f"  快速训练 Ep {ep+1:3d}/{TRAIN_EPISODES_LOCAL} | Reward: {total_reward:.1f} | Eps: {agent.epsilon:.2f}")
             # 保存适配后的模型

@@ -54,7 +54,10 @@ class Visualizer:
         pygame.display.set_caption("动态环境 A* + DQN 融合避障寻路")
 
         self.clock = pygame.time.Clock()
-        self.font = pygame.font.SysFont("Arial", max(12, self.cell_px // 2))
+        try:
+            self.font = pygame.font.SysFont("Arial", max(12, self.cell_px // 2))
+        except Exception:
+            self.font = pygame.font.Font(None, max(12, self.cell_px // 2))
 
     def draw_grid(self):
         """绘制网格线"""
