@@ -268,7 +268,7 @@ def pathfinder_astar(grid, start, goal, diagonal=False, render=True,
         print(f"对角线移动: {'是' if diagonal else '否'}")
 
     # 路径搜索
-    path = a_star_path(start, goal, obstacle_map)
+    path = a_star_path(start, goal, obstacle_map, diagonal=diagonal)
 
     if path is None:
         if verbose:

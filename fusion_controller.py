@@ -7,13 +7,15 @@ from astar_planner import a_star_path
 
 
 class FusionController:
-    def __init__(self, env, dqn_agent):
+    def __init__(self, env, dqn_agent, diagonal=False):
         """
         :param env: GridWorld 环境实例
         :param dqn_agent: DQNAgent 实例
+        :param diagonal: 是否允许 A* 对角线移动
         """
         self.env = env
         self.dqn_agent = dqn_agent
+        self.diagonal = diagonal
         self.last_astar_path = None   # 最近一次 A* 规划的路径列表（不含起点）
         self.path_index = 0            # 当前路径索引
 
@@ -38,7 +40,7 @@ class FusionController:
                        self.path_index >= len(self.last_astar_path))
 
         if need_replan:
-            path = a_star_path(start, goal, obs_map)
+            path = a_star_path(start, goal, obs_map, diagonal=self.diagonal)
             if path is not None:
                 self.last_astar_path = path
                 self.path_index = 0
@@ -51,7 +53,7 @@ class FusionController:
                 next_step = self.last_astar_path[self.path_index]
                 if self.env.is_obstacle(next_step[0], next_step[1]):
                     # 路径被阻塞，重新规划
-                    new_path = a_star_path(start, goal, obs_map)
+                    new_path = a_star_path(start, goal, obs_map, diagonal=self.diagonal)
                     if new_path is not None:
                         self.last_astar_path = new_path
                         self.path_index = 0

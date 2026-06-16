@@ -143,9 +143,9 @@ def load_model(agent, model_path):
 # 评估模式：在自定义地图上用融合控制器运行
 # ──────────────────────────────────────────────
 
-def run_evaluation(env, agent, viz=None, fps=FPS, max_steps=500):
+def run_evaluation(env, agent, viz=None, fps=FPS, max_steps=500, diagonal=False):
     """在给定环境上运行融合控制器（A* + DQN）评估"""
-    controller = FusionController(env, agent)
+    controller = FusionController(env, agent, diagonal=diagonal)
     state = env.reset()
     total_reward = 0.0
     step_count = 0
@@ -194,9 +194,9 @@ def run_evaluation(env, agent, viz=None, fps=FPS, max_steps=500):
 # 训练模式（原有逻辑）
 # ──────────────────────────────────────────────
 
-def run_training(env, agent, viz=None, live_curve=True):
+def run_training(env, agent, viz=None, live_curve=True, diagonal=False):
     """训练循环，支持实时曲线"""
-    controller = FusionController(env, agent)
+    controller = FusionController(env, agent, diagonal=diagonal)
 
     db = None
     run_id = None
@@ -396,7 +396,7 @@ def main():
         if not model_loaded:
             print("[INFO] 无可用模型（尺寸不匹配或文件缺失），执行快速训练适配...")
             TRAIN_EPISODES_LOCAL = 50
-            controller = FusionController(env, agent)
+            controller = FusionController(env, agent, diagonal=args.diagonal)
 
             # 实时训练曲线
             live_curve = not args.no_render
@@ -455,7 +455,7 @@ def main():
             viz = Visualizer(grid_size=max(env.width, env.height))
 
         # 运行融合避障评估
-        run_evaluation(env, agent, viz=viz)
+        run_evaluation(env, agent, viz=viz, diagonal=args.diagonal)
 
         if viz:
             viz.close()
@@ -502,7 +502,7 @@ def main():
 
     viz = Visualizer(grid_size=GRID_SIZE) if (RENDER_TRAIN and not args.no_render) else None
 
-    run_training(env, agent, viz=viz)
+    run_training(env, agent, viz=viz, diagonal=args.diagonal)
 
     if viz is not None:
         time.sleep(2)

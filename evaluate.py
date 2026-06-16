@@ -37,7 +37,7 @@ def get_state_dim_from_model(model_path):
     raise RuntimeError("无法从模型文件中推断 state_dim，请检查模型结构。")
 
 
-def evaluate(model_path="models/dqn_final.pth", num_episodes=100, render=False, seed=None):
+def evaluate(model_path="models/dqn_final.pth", num_episodes=100, render=False, seed=None, diagonal=False):
     """
     评估模型性能
     :param model_path: 模型权重文件路径
@@ -79,7 +79,7 @@ def evaluate(model_path="models/dqn_final.pth", num_episodes=100, render=False, 
         print("请确保模型文件与当前 DQNAgent 网络结构兼容（DuelingDQN）")
         return None
 
-    controller = FusionController(env, agent)
+    controller = FusionController(env, agent, diagonal=diagonal)
 
     # 可选可视化
     if render:
@@ -192,10 +192,11 @@ if __name__ == "__main__":
     parser.add_argument("--render", action="store_true", help="是否显示可视化窗口")
     parser.add_argument("--no-render", action="store_true", help="不显示可视化窗口（兼容别名）")
     parser.add_argument("--seed", type=int, default=None, help="随机种子")
+    parser.add_argument("--diagonal", action="store_true", help="允许 A* 对角线移动")
     parser.add_argument("--save_csv", action="store_true", help="是否保存详细结果到 CSV")
     args = parser.parse_args()
 
     results = evaluate(model_path=args.model, num_episodes=args.episodes,
-                       render=args.render, seed=args.seed)
+                       render=args.render, seed=args.seed, diagonal=args.diagonal)
     if results and args.save_csv:
         save_results_to_csv(results)
