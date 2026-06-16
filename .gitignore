@@ -11,6 +11,10 @@ build/
 training_data.db
 models/*.pth
 
+# 自动生成的文件
+training_curve.png
+reward_curve.png
+
 # IDE
 .vscode/
 .idea/
@@ -21,3 +25,4 @@ Thumbs.db
 
 # 临时文件
 *.tmp
+gen_*.py
