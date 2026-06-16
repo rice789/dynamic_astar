@@ -66,12 +66,22 @@ class FusionController:
             dx = next_pos[0] - self.env.agent_pos[0]
             dy = next_pos[1] - self.env.agent_pos[1]
 
-            # 动作映射（四方向）
+            # 动作映射
             action_map = {(-1, 0): 0, (1, 0): 1, (0, -1): 2, (0, 1): 3}
+
             if (dx, dy) not in action_map:
-                # 非法移动差值（可能由对角线移动或路径不连续引起）
-                # 放弃当前路径，切换到 DQN
-                print(f"警告：A* 路径产生非法移动差值 ({dx},{dy})，切换到 DQN")
+                # 对角线步 → 拆解为第一个合法轴向步
+                cardinals = []
+                if dx != 0:
+                    cardinals.append((dx if dx > 0 else -1, 0))
+                if dy != 0:
+                    cardinals.append((0, dy if dy > 0 else -1))
+                # 取第一个可通过的轴向步
+                for cdx, cdy in cardinals:
+                    nx, ny = self.env.agent_pos[0] + cdx, self.env.agent_pos[1] + cdy
+                    if not self.env.is_obstacle(nx, ny):
+                        return action_map[(cdx, cdy)]
+                # 全部堵死 → DQN 兜底
                 self.last_astar_path = None
                 self.path_index = 0
                 return self.dqn_agent.select_action(state, eval_mode)
