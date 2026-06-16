@@ -2,6 +2,7 @@
 analyze.py - 从 SQLite 数据库读取训练数据，绘制对比曲线
 """
 
+import sys
 import matplotlib.pyplot as plt
 from database import TrainingDatabase
 
@@ -37,9 +38,15 @@ def plot_run_curves(run_id):
 
 if __name__ == "__main__":
     db = TrainingDatabase()
-    runs = db.get_all_runs()
-    print("已有的训练运行记录：")
-    for r in runs:
-        print(f"run_id: {r[0]}, 开始: {r[1]}, 结束: {r[2]}, 总回合: {r[3]}")
-    run_id = int(input("请输入要绘制的 run_id: "))
+    try:
+        runs = db.get_all_runs()
+        print("已有的训练运行记录：")
+        for r in runs:
+            print(f"run_id: {r[0]}, 开始: {r[1]}, 结束: {r[2]}, 总回合: {r[3]}")
+        if not runs:
+            print("数据库为空，请先运行 main.py 进行训练")
+            sys.exit(0)
+        run_id = int(input("请输入要绘制的 run_id: "))
+    finally:
+        db.close()
     plot_run_curves(run_id)
